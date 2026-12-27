@@ -167,3 +167,39 @@ test("UC-07: ngừng kho khóa và đọc lại trạng thái trước khi kiể
   assert.deepEqual(calls.slice(0, 2), ["lock", "read"]);
   assert.deepEqual(new Set(calls.slice(2)), new Set(["stock", "work"]));
 });
+
+function productDeactivation(hasOpenWork) {
+  const product = { id: "11111111-1111-4111-8111-111111111111", productCode: "sp1", name: "SP", unit: "cai", currentUnitPriceVnd: 1n, unitWeightKg: null, active: true, createdAt: new Date(0), updatedAt: new Date(0) };
+  const updates = [];
+  const tx = {
+    // Lần gọi đầu khóa dòng sản phẩm, lần sau hỏi còn đơn chưa giao đủ hay không.
+    $queryRaw: async (sql) => sql.join("").includes("FOR UPDATE") ? [{ id: product.id }] : [{ has_open_work: hasOpenWork }],
+    product: {
+      findUnique: async () => product,
+      update: async ({ data }) => { updates.push(data); return { ...product, ...data }; },
+    },
+    inventory: { aggregate: async () => ({ _sum: { quantity: 0, reservedQuantity: 0 } }) },
+  };
+  const service = new ProductsService({ $transaction: async (callback) => callback(tx) });
+  return { updates, deactivate: (extra = {}) => service.update(product.id, { active: false, ...extra }) };
+}
+
+test("AC-07.4: ngừng sản phẩm hết tồn nhưng còn đơn chưa giao đủ yêu cầu xác nhận cảnh báo", async () => {
+  const { deactivate, updates } = productDeactivation(true);
+  await assert.rejects(
+    () => deactivate(),
+    (error) => error.getStatus() === 409 && error.getResponse().code === "CATALOG_CONFIRMATION_REQUIRED",
+  );
+  assert.deepEqual(updates, []);
+});
+
+test("AC-07.4: đã xác nhận cảnh báo thì ngừng được sản phẩm còn đơn chưa giao đủ", async () => {
+  const { deactivate, updates } = productDeactivation(true);
+  assert.equal((await deactivate({ acknowledge_warnings: true })).active, false);
+  assert.deepEqual(updates, [{ active: false }]);
+});
+
+test("AC-07.4: sản phẩm hết tồn và không còn đơn chưa giao đủ thì ngừng ngay, không cảnh báo", async () => {
+  const { deactivate } = productDeactivation(false);
+  assert.equal((await deactivate()).active, false);
+});
