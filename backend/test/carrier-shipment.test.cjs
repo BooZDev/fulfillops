@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const validation = require("../dist/src/modules/transport/carrier-shipment.validation.js");
+const {
+  CarrierShipmentService,
+} = require("../dist/src/modules/transport/carrier-shipment.service.js");
 
 test("vietnamBusinessDate converts UTC instant around Vietnam midnight", () => {
   assert.equal(
@@ -140,4 +143,51 @@ test("handover rejects duplicate lines and asserts exact full-lot match", () => 
         error.getResponse().code === "HANDOVER_QUANTITY_MISMATCH",
     );
   }
+});
+
+function handoverDeadlineResult(handoverDueAt, orderDeadline) {
+  const service = new CarrierShipmentService({});
+  try {
+    service.ensureFuture(handoverDueAt);
+    service.ensureBeforeOrderDeadline(handoverDueAt, orderDeadline);
+    return "ALLOWED";
+  } catch (error) {
+    return error.getResponse().code;
+  }
+}
+
+const hoursFromNow = (hours) => new Date(Date.now() + hours * 3_600_000);
+
+test("AC-24.2: đơn đã quá hạn giao vẫn nhận hạn bàn giao mới ở tương lai", () => {
+  assert.equal(
+    handoverDeadlineResult(hoursFromNow(1), hoursFromNow(-1)),
+    "ALLOWED",
+  );
+});
+
+test("AC-24.2: đơn quá hạn giao vẫn từ chối hạn bàn giao ở quá khứ", () => {
+  assert.equal(
+    handoverDeadlineResult(hoursFromNow(-2), hoursFromNow(-1)),
+    "HANDOVER_BUSINESS_DATE_PASSED",
+  );
+});
+
+test("Đơn còn hạn giao chỉ nhận hạn bàn giao trước hạn giao", () => {
+  const orderDeadline = hoursFromNow(5);
+  assert.equal(
+    handoverDeadlineResult(hoursFromNow(1), orderDeadline),
+    "ALLOWED",
+  );
+  assert.equal(
+    handoverDeadlineResult(orderDeadline, orderDeadline),
+    "INVALID_HANDOVER_DEADLINE",
+  );
+  assert.equal(
+    handoverDeadlineResult(hoursFromNow(6), orderDeadline),
+    "INVALID_HANDOVER_DEADLINE",
+  );
+});
+
+test("Đơn không đặt hạn giao nhận mọi hạn bàn giao ở tương lai", () => {
+  assert.equal(handoverDeadlineResult(hoursFromNow(1), null), "ALLOWED");
 });
