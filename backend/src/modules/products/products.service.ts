@@ -51,6 +51,28 @@ export class ProductsService {
     return projectProduct(product, includePrice);
   }
 
+  // Hàng đã bàn giao không còn trong tồn kho nhưng đơn vẫn đang xử lý cho tới khi giao đủ hoặc đóng giao thiếu.
+  // Không dùng trạng thái lô: lô giữ nguyên ISSUED cả sau khi đã giao xong.
+  private async hasOpenWork(tx: Prisma.TransactionClient, productId: string): Promise<boolean> {
+    const [row] = await tx.$queryRaw<{ has_open_work: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1
+        FROM order_items oi
+        JOIN orders o ON o.id = oi.order_id
+        WHERE oi.product_id = ${productId}::uuid
+          AND o.status = 'CONFIRMED'
+          AND o.closed_short_at IS NULL
+          AND oi.quantity > (
+            SELECT COALESCE(SUM(drl.delivered_quantity), 0)
+            FROM allocation_items ai
+            JOIN allocations a ON a.id = ai.allocation_id AND a.status <> 'CANCELLED'
+            JOIN delivery_result_lines drl ON drl.allocation_item_id = ai.id
+            WHERE ai.order_item_id = oi.id
+          )
+      ) AS has_open_work`;
+    return row.has_open_work;
+  }
+
   async update(id: string, dto: ProductWriteInput, actorId?: string) {
     const data: Prisma.ProductUncheckedUpdateInput = {};
     if (dto.product_code !== undefined) data.productCode = dto.product_code;
@@ -70,6 +92,9 @@ export class ProductsService {
           const inventory = await tx.inventory.aggregate({ where: { productId: id }, _sum: { quantity: true, reservedQuantity: true } });
           const hasStock = (inventory._sum.quantity ?? 0) > 0 || (inventory._sum.reservedQuantity ?? 0) > 0;
           if (hasStock && dto.acknowledge_warnings !== true) throw apiError(409, "CATALOG_CONFIRMATION_REQUIRED", "Sản phẩm còn tồn kho hoặc tồn giữ. Cần xác nhận cảnh báo trước khi thay đổi.", [{ field: "acknowledge_warnings", reason: changesUnit ? "unit_change_with_stock" : "deactivate_with_stock" }]);
+        }
+        if (deactivates && dto.acknowledge_warnings !== true && await this.hasOpenWork(tx, id)) {
+          throw apiError(409, "CATALOG_CONFIRMATION_REQUIRED", "Sản phẩm còn đơn hàng chưa giao đủ. Cần xác nhận cảnh báo trước khi ngừng hoạt động.", [{ field: "acknowledge_warnings", reason: "deactivate_with_open_work" }]);
         }
         const saved = await tx.product.update({ where: { id }, data });
         if (actorId) await tx.auditLog.create({ data: { actorId, action: "PRODUCT_UPDATED", entityType: "PRODUCT", entityId: id, beforeState: { product_code: existing.productCode, name: existing.name, unit: existing.unit, active: existing.active }, afterState: { product_code: saved.productCode, name: saved.name, unit: saved.unit, active: saved.active }, reason: changesUnit ? "Xác nhận đổi đơn vị tính mà không quy đổi tồn kho" : deactivates ? "Xác nhận ngừng hoạt động danh mục" : null } });
