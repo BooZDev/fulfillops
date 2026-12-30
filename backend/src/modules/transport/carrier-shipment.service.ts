@@ -201,8 +201,6 @@ export class CarrierShipmentService {
     due: Date,
     orderDeadline: Date | null,
   ): void {
-    // Đơn đã quá hạn giao thì không còn mốc nào vừa ở tương lai vừa trước hạn;
-    // vẫn cho lập vận đơn để giao trễ hoặc giao bù (AC-24.2).
     const isOverdue = orderDeadline !== null && orderDeadline <= new Date();
     if (orderDeadline && !isOverdue && due >= orderDeadline) {
       throw apiError(
