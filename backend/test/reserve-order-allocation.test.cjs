@@ -213,3 +213,34 @@ test("UC-16: accumulates repeated product lines against available stock", async 
   );
   assert.equal(overflow.state.createdAllocation, null);
 });
+
+function unitCheckTx(currentUnit) {
+  const { tx, state } = createMockTx();
+  tx.product.findMany = async ({ where }) =>
+    where.id.in.map((id) => ({ id, productCode: "nuoc001", unit: currentUnit }));
+  return { tx, state };
+}
+
+const reserveDraft = (tx, unit) =>
+  reserveOrderAllocation(tx, {
+    orderId: ORDER_ID,
+    warehouseId: WAREHOUSE_ID,
+    actorId: ACTOR_ID,
+    items: [{ id: ITEM_1, productId: PRODUCT_A, quantity: 3, unit }],
+  });
+
+test("UC-14: đơn vị tính trên đơn khác đơn vị hiện tại của sản phẩm thì không giữ tồn", async () => {
+  const { tx, state } = unitCheckTx("chai");
+  await assert.rejects(
+    () => reserveDraft(tx, "thung"),
+    (error) =>
+      error.getStatus() === 409 && error.getResponse().code === "ORDER_UNIT_CHANGED",
+  );
+  assert.deepEqual([state.updates, state.movements, state.createdAllocation], [[], [], null]);
+});
+
+test("UC-14: đơn vị tính không đổi thì giữ tồn bình thường", async () => {
+  const { tx, state } = unitCheckTx("chai");
+  assert.equal(await reserveDraft(tx, "chai"), ALLOCATION_ID);
+  assert.equal(state.updates.length, 1);
+});

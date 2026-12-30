@@ -454,3 +454,80 @@ test("WAREHOUSE_STAFF trên màn hình Đơn hàng thấy mô tả đúng quyề
   assert.equal(screen.queryByRole("button", { name: /Hủy đơn/i }), null);
   assert.equal(screen.queryByRole("button", { name: /Lịch sử thay đổi/i }), null);
 });
+
+// Đơn nháp ghi 10 thùng, danh mục hiện tính sản phẩm theo chai.
+function mockDraftWithChangedUnit() {
+  const detail = {
+    ...contactOrder(),
+    order_code: "DH-UNIT",
+    status: "DRAFT",
+    confirmed_at: null,
+    items: [{
+      id: "item-unit", product_id: "product-unit", product_code_snapshot: "nuoc001",
+      product_name_snapshot: "Nước suối", unit_snapshot: "thung", quantity: 10,
+      unit_price_vnd_snapshot: "120000", unit_weight_kg_snapshot: null, line_total_vnd: "1200000",
+    }],
+  };
+  const sent: { body?: Record<string, unknown> } = {};
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "/api/products?page=1&page_size=100") {
+      return json({
+        items: [{ id: "product-unit", product_code: "nuoc001", name: "Nước suối", unit: "chai",
+          current_unit_price_vnd: "5000", unit_weight_kg: null, active: true }],
+        pagination: { page: 1, page_size: 100, total_items: 1, total_pages: 1 },
+      });
+    }
+    if (url === "/api/orders?page=1&page_size=20") {
+      return json({ items: [detail], pagination: { page: 1, page_size: 20, total_items: 1, total_pages: 1 } });
+    }
+    if (url === `/api/orders/${detail.id}/availability`) {
+      const line = { product_code: "nuoc001", product_name: "Nước suối", unit: "thung", current_unit: "chai",
+        required_quantity: 10, available_quantity: 240, shortage_quantity: null, status: "UNKNOWN" };
+      return json({
+        order_id: detail.id, order_code: detail.order_code, calculated_at: "2026-12-30T09:00:00.000Z",
+        reservation_created: false, can_confirm: false, distance_ranking: "UNAVAILABLE",
+        warehouses: [{ warehouse_id: "w1", warehouse_code: "kho-hn", warehouse_name: "Kho Hà Nội", status: "UNKNOWN", items: [line] }],
+      });
+    }
+    if (url === `/api/orders/${detail.id}`) {
+      if (init?.method === "PATCH") sent.body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return json(detail);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  return sent;
+}
+
+async function openDraftWithChangedUnit() {
+  const sent = mockDraftWithChangedUnit();
+  render(<OrdersPage role="COORDINATOR" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Chi tiết" }));
+  await screen.findByText("Mã đơn: DH-UNIT");
+  return sent;
+}
+
+test("UC-14: sửa đơn nháp có đơn vị tính đã đổi phải nhập lại số lượng theo đơn vị mới", async () => {
+  const sent = await openDraftWithChangedUnit();
+  fireEvent.click(screen.getByRole("button", { name: /Sửa đơn/ }));
+
+  assert.ok(await screen.findByText(/Đơn vị tính đã đổi từ thùng sang chai.*10 thùng/));
+  const quantity = screen.getByLabelText("Số lượng dòng 1") as HTMLInputElement;
+  assert.equal(quantity.value, "");
+  assert.equal((screen.getByLabelText("Đơn giá dòng 1") as HTMLInputElement).value, "");
+
+  fireEvent.change(quantity, { target: { value: "240" } });
+  fireEvent.change(screen.getByLabelText(/Lý do sửa đơn/), { target: { value: "Nhập lại theo chai" } });
+  fireEvent.click(screen.getByRole("button", { name: /Lưu cập nhật đơn/ }));
+  await waitFor(() => assert.ok(sent.body));
+  assert.deepEqual(sent.body?.items, [{ product_id: "product-unit", quantity: 240, unit: "chai" }]);
+});
+
+test("UC-15: kết quả đáp ứng nói rõ đơn vị tính đã đổi và cách xử lý", async () => {
+  await openDraftWithChangedUnit();
+  fireEvent.click(screen.getByRole("button", { name: "Kiểm tra khả năng đáp ứng" }));
+
+  assert.ok(await screen.findByText(/Đơn vị tính của sản phẩm đã đổi sau khi tạo đơn.*Sửa đơn/));
+  assert.ok(screen.getByText("240 chai"));
+  assert.equal(screen.queryByRole("button", { name: "Xác nhận và giữ hàng" }), null);
+});

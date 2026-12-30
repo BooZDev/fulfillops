@@ -595,6 +595,12 @@ test("kiểm tra khả năng đáp ứng ưu tiên SHORTAGE trước UNKNOWN, h�
         ],
       }),
     },
+    product: {
+      findMany: async () => [
+        { id: SAMPLE_PRODUCT_1, productCode: "banh001", unit: "hop" },
+        { id: SAMPLE_PRODUCT_2, productCode: "nuoc001", unit: "chai" },
+      ],
+    },
     warehouse: {
       findMany: async () => [
         {
@@ -1213,4 +1219,134 @@ test("UC-16: reallocateOrder yêu cầu lý do hợp lệ trước khi mở giao
       error.getStatus() === 422 && error.getResponse().code === "REASON_REQUIRED",
   );
   assert.equal(txCalled, false);
+});
+
+// Đơn nháp ghi 10 thùng, giá 120.000 đ/thùng; sản phẩm sau đó đổi sang chai, giá 5.000 đ/chai.
+function draftWithChangedUnit() {
+  const item = {
+    id: "55555555-5555-4555-8555-555555555555",
+    orderId: SAMPLE_ORDER_ID,
+    productId: SAMPLE_PRODUCT_1,
+    quantity: 10,
+    productCodeSnapshot: "nuoc001",
+    productNameSnapshot: "Nước suối 500 ml",
+    unitSnapshot: "thung",
+    unitPriceVndSnapshot: 120000n,
+    unitWeightKgSnapshot: "12.480",
+  };
+  const order = {
+    id: SAMPLE_ORDER_ID,
+    orderCode: "dh-2026-001",
+    recipientName: "Khách A",
+    deliveryAddress: "10 Lê Lợi",
+    status: "DRAFT",
+    createdById: SAMPLE_USER_ID,
+    confirmedAt: null,
+    cancelledAt: null,
+    createdAt: new Date("2026-10-31T04:00:00.000Z"),
+    updatedAt: new Date("2026-10-31T04:10:00.000Z"),
+    items: [item],
+  };
+  const product = {
+    id: SAMPLE_PRODUCT_1,
+    productCode: "nuoc001",
+    name: "Nước suối 500 ml",
+    unit: "chai",
+    currentUnitPriceVnd: 5000n,
+    unitWeightKg: "0.520",
+    active: true,
+  };
+  const lineUpdates = [];
+  const totals = [];
+  const tx = {
+    $queryRaw: async () => [{ id: SAMPLE_ORDER_ID }],
+    orderItem: {
+      update: async ({ data }) => {
+        lineUpdates.push(data);
+        Object.assign(item, data);
+        return item;
+      },
+    },
+    auditLog: { create: async ({ data }) => data },
+    product: { findMany: async () => [product] },
+    order: {
+      findUnique: async () => order,
+      update: async ({ data }) => {
+        totals.push(data.orderTotalVnd);
+        return order;
+      },
+    },
+  };
+  const service = new OrdersService({
+    $transaction: async (fn) => fn(tx),
+    order: { findUnique: async () => order },
+    product: { findMany: async () => [product] },
+    warehouse: {
+      findMany: async () => [{
+        id: "22222222-2222-4222-8222-222222222222",
+        warehouseCode: "kho-hn",
+        name: "Kho Hà Nội",
+        active: true,
+        inventories: [{ productId: SAMPLE_PRODUCT_1, quantity: 240, reservedQuantity: 0 }],
+      }],
+    },
+  });
+  const save = (line) =>
+    service.updateOrder(
+      SAMPLE_ORDER_ID,
+      { reason: "Nhập lại theo đơn vị mới", items: [{ product_id: SAMPLE_PRODUCT_1, ...line }] },
+      SAMPLE_USER_ID,
+    );
+  return { service, save, lineUpdates, totals };
+}
+
+test("UC-14: nhập lại số lượng theo đơn vị mới thì đơn nháp cập nhật đơn vị, khối lượng và đơn giá", async () => {
+  const { save, lineUpdates, totals } = draftWithChangedUnit();
+  const saved = await save({ quantity: 240, unit: "chai" });
+  assert.deepEqual(lineUpdates, [{
+    quantity: 240,
+    unitPriceVndSnapshot: 5000n,
+    unitSnapshot: "chai",
+    unitWeightKgSnapshot: "0.520",
+  }]);
+  assert.deepEqual(totals, ["1200000"]);
+  assert.equal(saved.items[0].unit_snapshot, "chai");
+});
+
+test("UC-14: số lượng còn tính theo đơn vị cũ thì từ chối lưu, không tự đổi 10 thùng thành 10 chai", async () => {
+  const { save, lineUpdates } = draftWithChangedUnit();
+  await assert.rejects(
+    () => save({ quantity: 10, unit: "thung" }),
+    (error) =>
+      error.getStatus() === 409 && error.getResponse().code === "ORDER_UNIT_CHANGED",
+  );
+  assert.deepEqual(lineUpdates, []);
+});
+
+test("UC-14: yêu cầu không nêu đơn vị tính thì dòng cũ giữ nguyên snapshot", async () => {
+  const { save, lineUpdates } = draftWithChangedUnit();
+  await save({ quantity: 12 });
+  assert.deepEqual(lineUpdates, [{ quantity: 12 }]);
+});
+
+test("UC-14: đơn vị tính không nằm trong danh mục thì bị từ chối", async () => {
+  const { save } = draftWithChangedUnit();
+  await assert.rejects(
+    () => save({ quantity: 240, unit: "lon" }),
+    (error) =>
+      error.getStatus() === 422 &&
+      error.getResponse().details[0].field === "items[0].unit",
+  );
+});
+
+test("UC-15: đơn 10 thùng, kho 240 chai thì không kết luận đủ hàng", async () => {
+  const { service } = draftWithChangedUnit();
+  const result = await service.getOrderAvailability(SAMPLE_ORDER_ID);
+  assert.equal(result.can_confirm, false);
+  assert.equal(result.warehouses[0].status, "UNKNOWN");
+  const [line] = result.warehouses[0].items;
+  assert.deepEqual(
+    [line.unit, line.current_unit, line.available_quantity, line.shortage_quantity, line.status],
+    ["thung", "chai", 240, null, "UNKNOWN"],
+  );
 });
