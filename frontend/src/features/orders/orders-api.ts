@@ -124,6 +124,8 @@ export interface OrderAvailabilityItem {
   product_code: string;
   product_name: string;
   unit: ProductUnit;
+  /** Chỉ có khi sản phẩm đã đổi đơn vị tính so với đơn. */
+  current_unit?: ProductUnit;
   required_quantity: number;
   available_quantity: number | null;
   shortage_quantity: number | null;
@@ -294,7 +296,7 @@ export const ordersApi = {
       delivery_address?: string;
       recipient_phone?: string | null;
       expected_delivery_at?: string | null;
-      items?: { product_id: string; quantity: number; unit_price_vnd?: string }[];
+      items?: { product_id: string; quantity: number; unit_price_vnd?: string; unit?: ProductUnit }[];
       expected_version?: number;
       reason: string;
     },

@@ -9,6 +9,8 @@ export interface OrderItemInput {
   product_id: string;
   quantity: number;
   unit_price_vnd?: bigint;
+  /** Đơn vị mà quantity đang tính theo, chỉ nhận khi sửa đơn. */
+  unit?: ProductUnit;
 }
 
 export interface CreateOrderInput {
@@ -133,6 +135,8 @@ export interface OrderAvailabilityItemResponse {
   product_code: string;
   product_name: string;
   unit: ProductUnit;
+  /** Chỉ có khi sản phẩm đã đổi đơn vị tính so với đơn. */
+  current_unit?: ProductUnit;
   required_quantity: number;
   available_quantity: number | null;
   shortage_quantity: number | null;

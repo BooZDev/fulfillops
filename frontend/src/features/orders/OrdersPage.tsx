@@ -14,12 +14,17 @@ import {
   type OrderListItem,
   type OrderAuditItem,
   type OrderFulfillmentProgress,
+  type ProductUnit,
 } from "./orders-api";
 
 interface FormItemRow {
   product_id: string;
   quantity: string;
   unit_price_vnd?: string;
+  /** Đơn vị mà quantity đang tính theo, dùng khi sửa đơn. */
+  unit?: ProductUnit;
+  /** Số lượng cũ trên đơn khi sản phẩm đã đổi đơn vị tính. */
+  replaced?: { quantity: number; unit: ProductUnit };
 }
 
 const PROGRESS_LABELS: Record<OrderFulfillmentProgress["fulfillment_status"], string> = {
@@ -311,11 +316,23 @@ export function OrdersPage({
     setFormDeliveryTime(toVietnamDateTimeInput(order.expected_delivery_at));
     setFormUpdateReason("");
     setFormItems(
-      order.items.map((item) => ({
-        product_id: item.product_id,
-        quantity: String(item.quantity),
-        unit_price_vnd: item.unit_price_vnd_snapshot,
-      })),
+      order.items.map((item) => {
+        const currentUnit = catalogProducts.find((p) => p.id === item.product_id)?.unit;
+        if (currentUnit && currentUnit !== item.unit_snapshot) {
+          return {
+            product_id: item.product_id,
+            quantity: "",
+            unit: currentUnit,
+            replaced: { quantity: item.quantity, unit: item.unit_snapshot },
+          };
+        }
+        return {
+          product_id: item.product_id,
+          quantity: String(item.quantity),
+          unit_price_vnd: item.unit_price_vnd_snapshot,
+          unit: item.unit_snapshot,
+        };
+      }),
     );
   }
 
@@ -390,7 +407,11 @@ export function OrdersPage({
                 order_code: formOrderCode,
                 recipient_name: formRecipient,
                 expected_delivery_at: deliveryMetadata.expected_delivery_at,
-                items: parsedItems,
+                items: parsedItems.map((item, index) => {
+                  const unit = formItems[index].unit ??
+                    catalogProducts.find((p) => p.id === item.product_id)?.unit;
+                  return { ...item, ...(unit ? { unit } : {}) };
+                }),
               }),
           ...(isCoordinatorOrder(selectedOrder, role) && selectedOrder.version !== undefined
             ? { expected_version: selectedOrder.version }
@@ -710,7 +731,7 @@ export function OrdersPage({
                       value={row.product_id}
                       onChange={(e) => {
                         const copy = [...formItems];
-                        copy[idx] = { ...row, product_id: e.target.value, unit_price_vnd: undefined };
+                        copy[idx] = { ...row, product_id: e.target.value, unit_price_vnd: undefined, unit: undefined, replaced: undefined };
                         setFormItems(copy);
                       }}
                       required
@@ -737,7 +758,7 @@ export function OrdersPage({
                       value={row.product_id}
                       onChange={(e) => {
                         const copy = [...formItems];
-                        copy[idx] = { ...row, product_id: e.target.value, unit_price_vnd: undefined };
+                        copy[idx] = { ...row, product_id: e.target.value, unit_price_vnd: undefined, unit: undefined, replaced: undefined };
                         setFormItems(copy);
                       }}
                       placeholder="Nhập UUID sản phẩm (product_id)"
@@ -757,6 +778,7 @@ export function OrdersPage({
                     min={1}
                     max={2147483647}
                     step={1}
+                    aria-describedby={row.replaced ? `order-unit-note-${idx}` : undefined}
                     value={row.quantity}
                     onChange={(e) => {
                       const copy = [...formItems];
@@ -794,6 +816,11 @@ export function OrdersPage({
                   >
                     Xóa
                   </button>
+                  {row.replaced && row.unit && (
+                    <p id={`order-unit-note-${idx}`} className="field-hint" style={{ color: "var(--warning-strong)" }}>
+                      {`Đơn vị tính đã đổi từ ${UNIT_LABELS[row.replaced.unit]} sang ${UNIT_LABELS[row.unit]}. Đơn đang ghi ${row.replaced.quantity} ${UNIT_LABELS[row.replaced.unit]}, hãy nhập lại số lượng theo ${UNIT_LABELS[row.unit]}. Bỏ trống đơn giá để lấy giá danh mục.`}
+                    </p>
+                  )}
                 </div>
               ))}
               </div>
@@ -1347,7 +1374,13 @@ export function OrdersPage({
                         Xác nhận và giữ hàng
                       </button>
                     </>
-                  ) : <p role="status">Chưa có một kho đáp ứng toàn bộ đơn hàng.</p>}
+                  ) : (
+                    <p role="status">
+                      {availability.warehouses.some((wh) => wh.items.some((item) => item.current_unit))
+                        ? "Đơn vị tính của sản phẩm đã đổi sau khi tạo đơn. Chọn Sửa đơn, nhập lại số lượng theo đơn vị mới rồi kiểm tra lại."
+                        : "Chưa có một kho đáp ứng toàn bộ đơn hàng."}
+                    </p>
+                  )}
                 </div>
               )}
               <p className="field-hint">Điều phối viên tự chọn một kho đủ toàn bộ đơn hàng.</p>
@@ -1433,7 +1466,9 @@ export function OrdersPage({
                             <td style={{ padding: "6px", textAlign: "right" }}>
                               {item.available_quantity === null
                                 ? "Chưa có dữ liệu (UNKNOWN)"
-                                : item.available_quantity}
+                                : item.current_unit
+                                  ? `${item.available_quantity} ${UNIT_LABELS[item.current_unit]}`
+                                  : item.available_quantity}
                             </td>
                             <td style={{ padding: "6px", textAlign: "right" }}>
                               {item.shortage_quantity === null
@@ -1441,7 +1476,9 @@ export function OrdersPage({
                                 : item.shortage_quantity}
                             </td>
                             <td style={{ padding: "6px", fontWeight: 700 }}>
-                              {AVAILABILITY_LABELS[item.status]}
+                              {item.current_unit
+                                ? "Khác đơn vị tính (UNKNOWN)"
+                                : AVAILABILITY_LABELS[item.status]}
                             </td>
                           </tr>
                         ))}

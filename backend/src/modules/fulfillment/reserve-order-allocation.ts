@@ -1,8 +1,37 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { apiError } from "../auth/api-error";
+import { orderUnitChanged } from "../orders/order-unit";
 import { writeAuditLog } from "../orders/order-write";
+import type { ProductUnit } from "../orders/orders.types";
 
-type ReservationLine = { id: string; productId: string; quantity: number };
+type ReservationLine = {
+  id: string;
+  productId: string;
+  quantity: number;
+  /** Chỉ truyền khi xác nhận đơn: đơn đã xác nhận giữ đơn vị cũ (AC-07.3). */
+  unit?: ProductUnit;
+};
+
+// Tồn kho đếm theo đơn vị hiện tại của sản phẩm, nên số lượng ghi theo đơn vị cũ không trừ được.
+async function assertUnitsUnchanged(
+  tx: Prisma.TransactionClient,
+  items: ReservationLine[],
+): Promise<void> {
+  const unitByProduct = new Map(
+    items.flatMap((item) => (item.unit ? [[item.productId, item.unit] as const] : [])),
+  );
+  if (unitByProduct.size === 0) return;
+  const products = await tx.product.findMany({
+    where: { id: { in: [...unitByProduct.keys()] } },
+    select: { id: true, productCode: true, unit: true },
+  });
+  for (const product of products) {
+    const orderUnit = unitByProduct.get(product.id);
+    if (orderUnit && orderUnit !== product.unit) {
+      throw orderUnitChanged(product, orderUnit);
+    }
+  }
+}
 
 export async function reserveOrderAllocation(
   tx: Prisma.TransactionClient,
@@ -43,6 +72,7 @@ export async function reserveOrderAllocation(
   if (activeProductCount !== productIds.length) {
     throw apiError(409, "PRODUCT_INACTIVE", "Có sản phẩm đã ngừng hoạt động.");
   }
+  await assertUnitsUnchanged(tx, items);
 
   await tx.$queryRaw`
     SELECT id FROM inventories

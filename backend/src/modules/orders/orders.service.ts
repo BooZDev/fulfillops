@@ -9,6 +9,7 @@ import { importCsvOrderBatch } from "./csv-order-import";
 import {
   releaseOrderFulfillmentForCancellation,
 } from "../fulfillment/fulfillment-order-hooks";
+import { orderUnitChanged } from "./order-unit";
 import { computeTotalVndString, isUniqueConstraintError, snapshotOrderItem, writeAuditLog } from "./order-write";
 import { canEditContact, projectOrderDetail, projectOrderListItem } from "./orders.projection";
 import {
@@ -649,7 +650,7 @@ export class OrdersService {
           const removedItemIds = existing.items
             .filter((item) => !incomingProductIds.has(item.productId.toLowerCase()))
             .map((item) => item.id);
-          const itemsToUpdate: Array<{ id: string; quantity: number; price?: bigint }> = [];
+          const itemsToUpdate: Array<{ id: string; data: Prisma.OrderItemUpdateInput }> = [];
           const itemsToCreate: PreparedNewItem[] = [];
           const resultingItemsForTotal: Array<{
             unitPriceVndSnapshot: bigint;
@@ -667,6 +668,10 @@ export class OrdersService {
               );
             }
 
+            if (item.unit !== undefined && item.unit !== product.unit) {
+              throw orderUnitChanged(product, item.unit);
+            }
+
             const previousItem = existingItemByProduct.get(item.product_id);
             if (previousItem) {
               if (!product.active && item.quantity > previousItem.quantity) {
@@ -677,12 +682,21 @@ export class OrdersService {
                   [{ field: "items", reason: "PRODUCT_INACTIVE" }],
                 );
               }
-              const price = item.unit_price_vnd ?? previousItem.unitPriceVndSnapshot;
-              if (item.quantity !== previousItem.quantity || price !== previousItem.unitPriceVndSnapshot) {
+              const recountedInNewUnit =
+                item.unit !== undefined && previousItem.unitSnapshot !== product.unit;
+              const price = item.unit_price_vnd ??
+                (recountedInNewUnit ? product.currentUnitPriceVnd : previousItem.unitPriceVndSnapshot);
+              const priceChanged = price !== previousItem.unitPriceVndSnapshot;
+              if (item.quantity !== previousItem.quantity || priceChanged || recountedInNewUnit) {
                 itemsToUpdate.push({
                   id: previousItem.id,
-                  quantity: item.quantity,
-                  ...(price !== previousItem.unitPriceVndSnapshot ? { price } : {}),
+                  data: {
+                    quantity: item.quantity,
+                    ...(priceChanged ? { unitPriceVndSnapshot: price } : {}),
+                    ...(recountedInNewUnit
+                      ? { unitSnapshot: product.unit, unitWeightKgSnapshot: product.unitWeightKg }
+                      : {}),
+                  },
                 });
               }
               resultingItemsForTotal.push({
@@ -716,7 +730,7 @@ export class OrdersService {
           for (const line of itemsToUpdate) {
             await tx.orderItem.update({
               where: { id: line.id },
-              data: { quantity: line.quantity, ...(line.price !== undefined ? { unitPriceVndSnapshot: line.price } : {}) },
+              data: line.data,
             });
           }
           if (itemsToCreate.length > 0) {
@@ -779,6 +793,7 @@ export class OrdersService {
             items: existing.items.map((item) => ({
               product_id: item.productId,
               quantity: item.quantity,
+              unit: item.unitSnapshot,
               unit_price_vnd: item.unitPriceVndSnapshot.toString(),
             })),
           },
@@ -795,6 +810,7 @@ export class OrdersService {
             items: updatedOrder.items.map((item) => ({
               product_id: item.productId,
               quantity: item.quantity,
+              unit: item.unitSnapshot,
               unit_price_vnd: item.unitPriceVndSnapshot.toString(),
             })),
           },
@@ -853,7 +869,10 @@ export class OrdersService {
       }
 
       const allocationId = await reserveOrderAllocation(tx, {
-        orderId: id, warehouseId, actorId, items: existing.items,
+        orderId: id, warehouseId, actorId,
+        items: existing.items.map((item) => ({
+          id: item.id, productId: item.productId, quantity: item.quantity, unit: item.unitSnapshot,
+        })),
       });
 
       const confirmedAt = new Date(
@@ -1021,6 +1040,11 @@ export class OrdersService {
     }
 
     const productIds = order.items.map((item) => item.productId);
+    const products = await this.database.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, unit: true },
+    });
+    const currentUnits = new Map(products.map((product) => [product.id, product.unit]));
     const activeWarehouses = await this.database.warehouse.findMany({
       where: { active: true },
       orderBy: [{ warehouseCode: "asc" }, { id: "asc" }],
@@ -1043,14 +1067,17 @@ export class OrdersService {
         const items: OrderAvailabilityItemResponse[] = order.items.map(
           (orderItem) => {
             const inv = invByProductId.get(orderItem.productId);
-            if (!inv) {
+            const currentUnit = currentUnits.get(orderItem.productId);
+            const unitChanged = currentUnit !== undefined && currentUnit !== orderItem.unitSnapshot;
+            if (!inv || unitChanged) {
               hasUnknown = true;
               return {
                 product_code: orderItem.productCodeSnapshot,
                 product_name: orderItem.productNameSnapshot,
                 unit: orderItem.unitSnapshot as ProductUnit,
+                ...(unitChanged ? { current_unit: currentUnit } : {}),
                 required_quantity: orderItem.quantity,
-                available_quantity: null,
+                available_quantity: inv ? inv.quantity - (inv.reservedQuantity ?? 0) : null,
                 shortage_quantity: null,
                 status: "UNKNOWN",
               };

@@ -1,10 +1,12 @@
 import { apiError } from "../auth/api-error";
 import { parseIsoInstant } from "../shared/iso-instant";
+import { UNIT_LABELS } from "./order-unit";
 import {
   CreateOrderInput,
   ListOrdersQuery,
   OrderItemInput,
   OrderStatus,
+  ProductUnit,
   UpdateOrderInput,
 } from "./orders.types";
 
@@ -220,7 +222,14 @@ export function validateAuditQuery(
 function validateOrderItemsField(
   rawItems: unknown,
   details: FieldErrorDetail[],
+  options: { allowUnit: boolean },
 ): OrderItemInput[] | null {
+  const allowedKeys = [
+    "product_id",
+    "quantity",
+    "unit_price_vnd",
+    ...(options.allowUnit ? ["unit"] : []),
+  ];
   if (
     !Array.isArray(rawItems) ||
     rawItems.length < 1 ||
@@ -240,7 +249,7 @@ function validateOrderItemsField(
     const itemRecord = entry as Record<string, unknown>;
     const itemKeys = Object.keys(itemRecord);
     if (
-      itemKeys.some((key) => !["product_id", "quantity", "unit_price_vnd"].includes(key))
+      itemKeys.some((key) => !allowedKeys.includes(key))
     ) {
       details.push({ field: `items[${i}]`, reason: "invalid_fields" });
       continue;
@@ -281,11 +290,20 @@ function validateOrderItemsField(
         itemValid = false;
       }
     }
+    const rawUnit = itemRecord.unit;
+    if (
+      rawUnit !== undefined &&
+      (typeof rawUnit !== "string" || !Object.hasOwn(UNIT_LABELS, rawUnit))
+    ) {
+      details.push({ field: `items[${i}].unit`, reason: "invalid_unit" });
+      itemValid = false;
+    }
     if (itemValid) {
       normalizedItems.push({
         product_id: (rawProductId as string).toLowerCase(),
         quantity: rawQuantity as number,
         ...(unitPrice !== undefined ? { unit_price_vnd: unitPrice } : {}),
+        ...(rawUnit !== undefined ? { unit: rawUnit as ProductUnit } : {}),
       });
     }
   }
@@ -401,7 +419,9 @@ export function validateCreateOrderBody(body: unknown): CreateOrderInput {
   if (record.recipient_phone === undefined || record.recipient_phone === null) {
     details.push({ field: "recipient_phone", reason: "required" });
   }
-  const items = validateOrderItemsField(record.items, details);
+  const items = validateOrderItemsField(record.items, details, {
+    allowUnit: false,
+  });
   if (details.length > 0 || !items) {
     throw apiError(
       422,
@@ -529,7 +549,9 @@ export function validateUpdateOrderBody(body: unknown): UpdateOrderInput {
   }
 
   if ("items" in record) {
-    const items = validateOrderItemsField(record.items, details);
+    const items = validateOrderItemsField(record.items, details, {
+      allowUnit: true,
+    });
     if (items) {
       result.items = items;
     }
