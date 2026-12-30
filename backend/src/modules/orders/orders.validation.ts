@@ -248,6 +248,10 @@ function validateOrderItemsField(
     }
     const itemRecord = entry as Record<string, unknown>;
     const itemKeys = Object.keys(itemRecord);
+    // TRƯỚC KHI SỬA:
+    // if (
+    //   itemKeys.some((key) => !["product_id", "quantity", "unit_price_vnd"].includes(key))
+    // ) {
     if (
       itemKeys.some((key) => !allowedKeys.includes(key))
     ) {
@@ -419,6 +423,8 @@ export function validateCreateOrderBody(body: unknown): CreateOrderInput {
   if (record.recipient_phone === undefined || record.recipient_phone === null) {
     details.push({ field: "recipient_phone", reason: "required" });
   }
+  // TRƯỚC KHI SỬA:
+  // const items = validateOrderItemsField(record.items, details);
   const items = validateOrderItemsField(record.items, details, {
     allowUnit: false,
   });
@@ -549,6 +555,8 @@ export function validateUpdateOrderBody(body: unknown): UpdateOrderInput {
   }
 
   if ("items" in record) {
+    // TRƯỚC KHI SỬA:
+    // const items = validateOrderItemsField(record.items, details);
     const items = validateOrderItemsField(record.items, details, {
       allowUnit: true,
     });

@@ -4,15 +4,16 @@ import { orderUnitChanged } from "../orders/order-unit";
 import { writeAuditLog } from "../orders/order-write";
 import type { ProductUnit } from "../orders/orders.types";
 
+// TRƯỚC KHI SỬA:
+// type ReservationLine = { id: string; productId: string; quantity: number };
 type ReservationLine = {
   id: string;
   productId: string;
   quantity: number;
-  /** Chỉ truyền khi xác nhận đơn: đơn đã xác nhận giữ đơn vị cũ (AC-07.3). */
   unit?: ProductUnit;
 };
 
-// Tồn kho đếm theo đơn vị hiện tại của sản phẩm, nên số lượng ghi theo đơn vị cũ không trừ được.
+// TRƯỚC KHI SỬA: không có hàm này
 async function assertUnitsUnchanged(
   tx: Prisma.TransactionClient,
   items: ReservationLine[],
@@ -72,6 +73,7 @@ export async function reserveOrderAllocation(
   if (activeProductCount !== productIds.length) {
     throw apiError(409, "PRODUCT_INACTIVE", "Có sản phẩm đã ngừng hoạt động.");
   }
+  // TRƯỚC KHI SỬA: không kiểm tra đơn vị tính, chuyển thẳng sang khóa và giữ tồn
   await assertUnitsUnchanged(tx, items);
 
   await tx.$queryRaw`

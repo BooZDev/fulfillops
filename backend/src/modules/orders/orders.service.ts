@@ -650,6 +650,8 @@ export class OrdersService {
           const removedItemIds = existing.items
             .filter((item) => !incomingProductIds.has(item.productId.toLowerCase()))
             .map((item) => item.id);
+          // TRƯỚC KHI SỬA:
+          // const itemsToUpdate: Array<{ id: string; quantity: number; price?: bigint }> = [];
           const itemsToUpdate: Array<{ id: string; data: Prisma.OrderItemUpdateInput }> = [];
           const itemsToCreate: PreparedNewItem[] = [];
           const resultingItemsForTotal: Array<{
@@ -668,6 +670,7 @@ export class OrdersService {
               );
             }
 
+            // TRƯỚC KHI SỬA: không kiểm tra đơn vị tính
             if (item.unit !== undefined && item.unit !== product.unit) {
               throw orderUnitChanged(product, item.unit);
             }
@@ -682,6 +685,15 @@ export class OrdersService {
                   [{ field: "items", reason: "PRODUCT_INACTIVE" }],
                 );
               }
+              // TRƯỚC KHI SỬA:
+              // const price = item.unit_price_vnd ?? previousItem.unitPriceVndSnapshot;
+              // if (item.quantity !== previousItem.quantity || price !== previousItem.unitPriceVndSnapshot) {
+              //   itemsToUpdate.push({
+              //     id: previousItem.id,
+              //     quantity: item.quantity,
+              //     ...(price !== previousItem.unitPriceVndSnapshot ? { price } : {}),
+              //   });
+              // }
               const recountedInNewUnit =
                 item.unit !== undefined && previousItem.unitSnapshot !== product.unit;
               const price = item.unit_price_vnd ??
@@ -730,6 +742,8 @@ export class OrdersService {
           for (const line of itemsToUpdate) {
             await tx.orderItem.update({
               where: { id: line.id },
+              // TRƯỚC KHI SỬA:
+              // data: { quantity: line.quantity, ...(line.price !== undefined ? { unitPriceVndSnapshot: line.price } : {}) },
               data: line.data,
             });
           }
@@ -868,6 +882,10 @@ export class OrdersService {
         );
       }
 
+      // TRƯỚC KHI SỬA:
+      // const allocationId = await reserveOrderAllocation(tx, {
+      //   orderId: id, warehouseId, actorId, items: existing.items,
+      // });
       const allocationId = await reserveOrderAllocation(tx, {
         orderId: id, warehouseId, actorId,
         items: existing.items.map((item) => ({
@@ -1040,6 +1058,7 @@ export class OrdersService {
     }
 
     const productIds = order.items.map((item) => item.productId);
+    // TRƯỚC KHI SỬA: không đọc đơn vị hiện tại của sản phẩm
     const products = await this.database.product.findMany({
       where: { id: { in: productIds } },
       select: { id: true, unit: true },
@@ -1067,6 +1086,8 @@ export class OrdersService {
         const items: OrderAvailabilityItemResponse[] = order.items.map(
           (orderItem) => {
             const inv = invByProductId.get(orderItem.productId);
+            // TRƯỚC KHI SỬA:
+            // if (!inv) {
             const currentUnit = currentUnits.get(orderItem.productId);
             const unitChanged = currentUnit !== undefined && currentUnit !== orderItem.unitSnapshot;
             if (!inv || unitChanged) {
@@ -1077,6 +1098,8 @@ export class OrdersService {
                 unit: orderItem.unitSnapshot as ProductUnit,
                 ...(unitChanged ? { current_unit: currentUnit } : {}),
                 required_quantity: orderItem.quantity,
+                // TRƯỚC KHI SỬA:
+                // available_quantity: null,
                 available_quantity: inv ? inv.quantity - (inv.reservedQuantity ?? 0) : null,
                 shortage_quantity: null,
                 status: "UNKNOWN",

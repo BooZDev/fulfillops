@@ -21,9 +21,7 @@ interface FormItemRow {
   product_id: string;
   quantity: string;
   unit_price_vnd?: string;
-  /** Đơn vị mà quantity đang tính theo, dùng khi sửa đơn. */
   unit?: ProductUnit;
-  /** Số lượng cũ trên đơn khi sản phẩm đã đổi đơn vị tính. */
   replaced?: { quantity: number; unit: ProductUnit };
 }
 
@@ -315,6 +313,14 @@ export function OrdersPage({
     setFormPhone(order.recipient_phone ?? "");
     setFormDeliveryTime(toVietnamDateTimeInput(order.expected_delivery_at));
     setFormUpdateReason("");
+    // TRƯỚC KHI SỬA:
+    // setFormItems(
+    //   order.items.map((item) => ({
+    //     product_id: item.product_id,
+    //     quantity: String(item.quantity),
+    //     unit_price_vnd: item.unit_price_vnd_snapshot,
+    //   })),
+    // );
     setFormItems(
       order.items.map((item) => {
         const currentUnit = catalogProducts.find((p) => p.id === item.product_id)?.unit;
@@ -407,6 +413,8 @@ export function OrdersPage({
                 order_code: formOrderCode,
                 recipient_name: formRecipient,
                 expected_delivery_at: deliveryMetadata.expected_delivery_at,
+                // TRƯỚC KHI SỬA:
+                // items: parsedItems,
                 items: parsedItems.map((item, index) => {
                   const unit = formItems[index].unit ??
                     catalogProducts.find((p) => p.id === item.product_id)?.unit;
@@ -816,6 +824,7 @@ export function OrdersPage({
                   >
                     Xóa
                   </button>
+                  {/* TRƯỚC KHI SỬA: không có dòng cảnh báo này */}
                   {row.replaced && row.unit && (
                     <p id={`order-unit-note-${idx}`} className="field-hint" style={{ color: "var(--warning-strong)" }}>
                       {`Đơn vị tính đã đổi từ ${UNIT_LABELS[row.replaced.unit]} sang ${UNIT_LABELS[row.unit]}. Đơn đang ghi ${row.replaced.quantity} ${UNIT_LABELS[row.replaced.unit]}, hãy nhập lại số lượng theo ${UNIT_LABELS[row.unit]}. Bỏ trống đơn giá để lấy giá danh mục.`}
@@ -1375,6 +1384,8 @@ export function OrdersPage({
                       </button>
                     </>
                   ) : (
+                    // TRƯỚC KHI SỬA:
+                    // ) : <p role="status">Chưa có một kho đáp ứng toàn bộ đơn hàng.</p>}
                     <p role="status">
                       {availability.warehouses.some((wh) => wh.items.some((item) => item.current_unit))
                         ? "Đơn vị tính của sản phẩm đã đổi sau khi tạo đơn. Chọn Sửa đơn, nhập lại số lượng theo đơn vị mới rồi kiểm tra lại."
@@ -1464,6 +1475,10 @@ export function OrdersPage({
                               {item.required_quantity}
                             </td>
                             <td style={{ padding: "6px", textAlign: "right" }}>
+                              {/* TRƯỚC KHI SỬA:
+                                  {item.available_quantity === null
+                                    ? "Chưa có dữ liệu (UNKNOWN)"
+                                    : item.available_quantity} */}
                               {item.available_quantity === null
                                 ? "Chưa có dữ liệu (UNKNOWN)"
                                 : item.current_unit
@@ -1476,6 +1491,8 @@ export function OrdersPage({
                                 : item.shortage_quantity}
                             </td>
                             <td style={{ padding: "6px", fontWeight: 700 }}>
+                              {/* TRƯỚC KHI SỬA:
+                                  {AVAILABILITY_LABELS[item.status]} */}
                               {item.current_unit
                                 ? "Khác đơn vị tính (UNKNOWN)"
                                 : AVAILABILITY_LABELS[item.status]}
